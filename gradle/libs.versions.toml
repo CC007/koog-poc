@@ -9,6 +9,7 @@ kotlinxSerializationJSON = "1.9.0"
 kotlinxCoroutines = "1.10.2"
 koog = "1.1.1"
 koogAgentsAdditions = "1.0.0-beta"
+slf4j = "2.0.18"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -19,6 +20,7 @@ koogAgents = { module = "ai.koog:koog-agents", version.ref = "koog" }
 koog-prompt-executor-clients = { module = "ai.koog:prompt-executor-clients", version.ref = "koog" }
 koog-prompt-llm = { module = "ai.koog:prompt-llm", version.ref = "koog" }
 koogAgentsAdditions = { module = "ai.koog:koog-agents-additions", version.ref = "koogAgentsAdditions" }
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 
 # Libraries can be bundled together for easier import
 [bundles]

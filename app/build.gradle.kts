@@ -14,9 +14,7 @@ dependencies {
   implementation(libs.koogAgentsAdditions)
   implementation(libs.koog.prompt.executor.clients)
   implementation(libs.koog.prompt.llm)
-  constraints {
-    implementation("ai.koog:prompt-llm:1.0.0")
-  }
+  implementation(libs.slf4j.simple)
 }
 
 application {
