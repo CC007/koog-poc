@@ -109,7 +109,9 @@ val agentConfig = AIAgentConfig(
   prompt = prompt("writer") {
     system("You are a professional content writer.")
   },
-  model = OpenAIModels.Chat.GPT4_1.copy(id = System.getenv("COPILOT_MODEL") ?: "claude-sonnet-4"),
+  model = OpenAIModels.Chat.GPT4_1.copy(
+    id = System.getenv("COPILOT_MODEL") ?: "gpt-5-mini"
+  ),
   maxAgentIterations = 20
 )
 
@@ -122,8 +124,8 @@ suspend fun main() {
   val client = OpenAILLMClient(
     apiKey = copilotToken,
     settings = OpenAIClientSettings(
-      baseUrl = "https://api.githubcopilot.com",
-      chatCompletionsPath = "v1/chat/completions"
+      baseUrl = "https://models.github.ai",
+      chatCompletionsPath = "inference/chat/completions"
     )
   )
 
