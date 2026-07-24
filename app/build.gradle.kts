@@ -17,7 +17,6 @@ dependencies {
   constraints {
     implementation("ai.koog:prompt-llm:1.0.0")
   }
-  implementation("com.iodesystems.koog-claude-code:koog-claude-code:0.1.2-SNAPSHOT")
 }
 
 application {

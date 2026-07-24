@@ -6,11 +6,11 @@ import ai.koog.agents.planner.goap
 import ai.koog.agents.planner.goap.GoapAgentState
 import ai.koog.prompt.dsl.prompt
 import ai.koog.prompt.executor.llms.MultiLLMPromptExecutor
+import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
+import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
+import ai.koog.prompt.executor.clients.openai.OpenAIModels
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.message.MessagePart
-import ai.koog.x.claude.ClaudeCodeLLMClient
-import ai.koog.x.claude.ClaudeCodeModels
-import ai.koog.x.claude.ClaudeCodeProvider
 
 // Define a state for content creation
 data class ContentState(
@@ -109,17 +109,26 @@ val agentConfig = AIAgentConfig(
   prompt = prompt("writer") {
     system("You are a professional content writer.")
   },
-  model = ClaudeCodeModels.Claude3_5Haiku,
+  model = OpenAIModels.Chat.GPT4_1.copy(id = System.getenv("COPILOT_MODEL") ?: "claude-sonnet-4"),
   maxAgentIterations = 20
 )
 
 
 suspend fun main() {
-  val client = ClaudeCodeLLMClient()
-  client.initialize()
+  val copilotToken = System.getenv("GITHUB_TOKEN")
+    ?: System.getenv("COPILOT_TOKEN")
+    ?: error("Set GITHUB_TOKEN (or COPILOT_TOKEN) to a token with Copilot access.")
+
+  val client = OpenAILLMClient(
+    apiKey = copilotToken,
+    settings = OpenAIClientSettings(
+      baseUrl = "https://api.githubcopilot.com",
+      chatCompletionsPath = "v1/chat/completions"
+    )
+  )
 
   val agent = AIAgent(
-    promptExecutor = MultiLLMPromptExecutor(ClaudeCodeProvider to client),
+    promptExecutor = MultiLLMPromptExecutor(LLMProvider.OpenAI to client),
     strategy = plannerStrategy,
     agentConfig = agentConfig
   )
