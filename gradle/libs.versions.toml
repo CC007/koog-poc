@@ -3,12 +3,12 @@
 # https://docs.gradle.org/current/userguide/platforms.html#sub::toml-dependencies-format
 
 [versions]
-kotlin = "2.4.0"
-kotlinxDatetime = "0.7.1"
-kotlinxSerializationJSON = "1.9.0"
-kotlinxCoroutines = "1.10.2"
+kotlin = "2.4.10"
+kotlinxDatetime = "0.8.0"
+kotlinxSerializationJSON = "1.11.0"
+kotlinxCoroutines = "1.11.0"
 koog = "1.1.1"
-koogAgentsAdditions = "1.0.0-beta"
+koogAgentsAdditions = "1.1.1-beta"
 slf4j = "2.0.18"
 
 [libraries]
