@@ -7,12 +7,12 @@ import ai.koog.prompt.message.MessagePart
 fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
   action(
     name = "Create outline",
-    precondition = { state -> !state.hasOutline },
-    belief = { state -> state.copy(hasOutline = true, outline = "Outline") },
+    precondition = { state -> state.phase == ContentPhase.OUTLINE_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.DRAFT_PENDING) },
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to create the outline
-    val response = reportActionProgress(1, "Create outline", "Generating a detailed outline...") {
+    val response = reportActionProgress(state, "Create outline", "Generating a detailed outline...") {
       ctx.llm.writeSession {
         appendPrompt {
           user("Create a detailed outline for an article about: ${state.topic}")
@@ -20,21 +20,21 @@ fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
         requestLLM()
       }
     }
-    state.copy(
-      hasOutline = true,
-      outline = response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text })
+    val outline = response.text()
+    printWithLabel("Outline", outline)
+    state.transitionTo(ContentPhase.DRAFT_PENDING).copy(outline = outline)
   }
 }
 
 fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
   action(
     name = "Write draft",
-    precondition = { state -> state.hasOutline && !state.hasDraft },
-    belief = { state -> state.copy(hasDraft = true, draft = "Draft") },
+    precondition = { state -> state.phase == ContentPhase.DRAFT_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.APPROVAL_PENDING) },
     cost = { 2.0 }
   ) { ctx, state ->
     // Use LLM to write the draft
-    val response = reportActionProgress(2, "Write draft", "Writing the article draft...") {
+    val response = reportActionProgress(state, "Write draft", "Writing the article draft...") {
       ctx.llm.writeSession {
         appendPrompt {
           user("Write an article based on this outline:\n${state.outline}")
@@ -42,21 +42,21 @@ fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
         requestLLM()
       }
     }
-    state.copy(
-      hasDraft = true,
-      draft = response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text })
+    val draft = response.text()
+    printWithLabel("Draft", draft)
+    state.transitionTo(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
   }
 }
 
 fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
   action(
     name = "Review content",
-    precondition = { state -> state.hasDraft && !state.hasReview },
-    belief = { state -> state.copy(hasReview = true) },
+    precondition = { state -> state.phase == ContentPhase.REVIEW_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.REFINEMENT_PENDING) },
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to review the draft
-    val response = reportActionProgress(3, "Review content", "Reviewing the draft...") {
+    val response = reportActionProgress(state, "Review content", "Reviewing the draft...") {
       ctx.llm.writeSession {
         appendPrompt {
           user("Review this article and suggest improvements:\n${state.draft}")
@@ -64,35 +64,137 @@ fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
         requestLLM()
       }
     }
-    state.copy(
-      hasReview = true,
-      review = response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
-    )
+    val review = response.text()
+    printWithLabel("Review", review)
+    state.transitionTo(ContentPhase.REFINEMENT_PENDING).copy(review = review)
   }
 }
+
+fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
+  action(
+    name = "Refine draft",
+    precondition = { state -> state.phase == ContentPhase.REFINEMENT_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.APPROVAL_PENDING) },
+    cost = { 2.0 }
+  ) { ctx, state ->
+    val response = reportActionProgress(state, "Refine draft", "Applying the review feedback...") {
+      ctx.llm.writeSession {
+        appendPrompt {
+          user(
+            "Revise this article using the review feedback.\n\n" +
+              "Article:\n${state.draft}\n\n" +
+              "Review feedback:\n${state.review}"
+          )
+        }
+        requestLLM()
+      }
+    }
+    val draft = response.text()
+    printWithLabel("Refined draft", draft)
+    state.transitionTo(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
+  }
+}
+
+fun GOAPPlannerBuilder<String, String, ContentState>.approveDraftAction() {
+  action(
+    name = "Approve draft",
+    precondition = { state -> state.phase == ContentPhase.APPROVAL_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.APPROVED) },
+    cost = { 1.0 }
+  ) { ctx, state ->
+    val phase = reportActionProgress(
+      state,
+      "Approve draft",
+      "Assessing whether the draft is ready to publish..."
+    ) {
+      var lastResponse = ""
+      for (attempt in 1..MAX_APPROVAL_ATTEMPTS) {
+        lastResponse = ctx.llm.writeSession {
+          appendPrompt {
+            user(approvalPrompt(state.draft, attempt))
+          }
+          requestLLM()
+        }.text()
+
+        lastResponse.toApprovalPhase()?.let { return@reportActionProgress it }
+      }
+
+      error(
+        "Unable to determine draft approval after $MAX_APPROVAL_ATTEMPTS attempts. " +
+          "Last response: $lastResponse"
+      )
+    }
+    println("Approval outcome: ${phase.approvalOutcome()}")
+    state.transitionTo(phase)
+  }
+}
+
+private fun ai.koog.prompt.message.Message.text(): String =
+  parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }.trim()
+
+private fun String.toApprovalPhase(): ContentPhase? {
+  val normalized = trim().uppercase()
+  return when {
+    normalized == "APPROVED" -> ContentPhase.APPROVED
+    normalized == "REVIEW_REQUIRED" -> ContentPhase.REVIEW_PENDING
+    REVIEW_REQUIRED_PATTERN.containsMatchIn(normalized) ||
+      NOT_APPROVED_PATTERN.containsMatchIn(normalized) -> ContentPhase.REVIEW_PENDING
+    APPROVED_PATTERN.containsMatchIn(normalized) -> ContentPhase.APPROVED
+    else -> null
+  }
+}
+
+private fun ContentPhase.approvalOutcome(): String =
+  when (this) {
+    ContentPhase.APPROVED -> "APPROVED"
+    ContentPhase.REVIEW_PENDING -> "REVIEW_REQUIRED"
+    else -> error("Unexpected approval phase: $this")
+  }
+
+
+private fun approvalPrompt(draft: String, attempt: Int): String =
+  buildString {
+    if (attempt > 1) {
+      append("Your previous response was not a valid approval verdict. ")
+    }
+    append(
+      "Decide whether this article is ready to publish. " +
+        "Reply with exactly APPROVED if it is publication-ready; otherwise reply with REVIEW_REQUIRED.\n\n" +
+        "Article:\n$draft"
+    )
+  }
+
+private const val MAX_APPROVAL_ATTEMPTS = 3
+private val REVIEW_REQUIRED_PATTERN = Regex("""\b(REVIEW[_\s-]*REQUIRED|NEEDS?\s+REVIEW|REQUIRES?\s+REVIEW|REJECT(?:ED)?)\b""")
+private val NOT_APPROVED_PATTERN = Regex("""\bNOT\s+APPROVED\b""")
+private val APPROVED_PATTERN = Regex("""\bAPPROVED\b""")
 
 fun GOAPPlannerBuilder<String, String, ContentState>.publishAction() {
   action(
     name = "Publish",
-    precondition = { state -> state.hasReview && !state.isPublished },
-    belief = { state -> state.copy(isPublished = true) },
+    precondition = { state -> state.phase == ContentPhase.APPROVED },
+    belief = { state -> state.transitionTo(ContentPhase.PUBLISHED) },
     cost = { 1.0 }
   ) { _, state ->
-    reportActionProgress(4, "Publish", "Publishing the article...") {
-      state.copy(isPublished = true)
+    reportActionProgress(state, "Publish", "Publishing the article...") {
+      state.transitionTo(ContentPhase.PUBLISHED)
     }
   }
 }
 
 private suspend fun <T> reportActionProgress(
-  step: Int,
+  state: ContentState,
   action: String,
   inProgress: String,
   execute: suspend () -> T
 ): T {
-  println("\n=== Step $step of 4: $action ===")
-  println(inProgress)
+  printWithLabel("Step ${state.completedSteps + 1}: $action", inProgress)
   return execute().also {
     println("Completed: $action")
   }
+}
+
+private fun printWithLabel(label: String, content: String) {
+  println("\n=== $label ===")
+  println(content)
 }

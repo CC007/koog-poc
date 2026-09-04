@@ -8,14 +8,16 @@ val writerPlannerStrategy = goap("content-planner", ::ContentState) {
   // Define actions with preconditions and beliefs
   createOutlineAction()
   writeDraftAction()
+  approveDraftAction()
   reviewContentAction()
+  refineDraftAction()
   publishAction()
 
   // Define the goal with a completion condition
   goal(
     name = "Published article",
     description = "Complete and publish the article",
-    condition = { state -> state.isPublished }
+    condition = { state -> state.phase == ContentPhase.PUBLISHED }
   )
 }
 

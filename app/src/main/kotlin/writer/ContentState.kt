@@ -2,28 +2,27 @@ package com.github.cc007.tools.app.writer
 
 import ai.koog.agents.planner.goap.GoapAgentState
 
-// Define a state for content creation
+enum class ContentPhase {
+  OUTLINE_PENDING,
+  DRAFT_PENDING,
+  APPROVAL_PENDING,
+  REVIEW_PENDING,
+  REFINEMENT_PENDING,
+  APPROVED,
+  PUBLISHED
+}
+
 data class ContentState(
   val topic: String,
-  val hasOutline: Boolean = false,
+  val phase: ContentPhase = ContentPhase.OUTLINE_PENDING,
   val outline: String = "",
-  val hasDraft: Boolean = false,
   val draft: String = "",
-  val hasReview: Boolean = false,
   val review: String = "",
-  val isPublished: Boolean = false
+  val completedSteps: Int = 0
 ) : GoapAgentState<String, String>() {
   override val agentInput = topic
-  override fun provideOutput(): String = buildString {
-    appendSection("Create outline", outline)
-    appendSection("Write draft", draft)
-    appendSection("Review content", review)
-    appendSection("Publish", "Article published.")
-  }
+  override fun provideOutput(): String = draft
 
-  private fun StringBuilder.appendSection(action: String, content: String) {
-    appendLine("=== $action ===")
-    appendLine(content)
-    appendLine()
-  }
+  fun transitionTo(phase: ContentPhase): ContentState =
+    copy(phase = phase, completedSteps = completedSteps + 1)
 }
