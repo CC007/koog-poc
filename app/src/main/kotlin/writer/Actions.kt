@@ -12,11 +12,13 @@ fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to create the outline
-    val response = ctx.llm.writeSession {
-      appendPrompt {
-        user("Create a detailed outline for an article about: ${state.topic}")
+    val response = reportActionProgress(1, "Create outline", "Generating a detailed outline...") {
+      ctx.llm.writeSession {
+        appendPrompt {
+          user("Create a detailed outline for an article about: ${state.topic}")
+        }
+        requestLLM()
       }
-      requestLLM()
     }
     state.copy(
       hasOutline = true,
@@ -32,11 +34,13 @@ fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
     cost = { 2.0 }
   ) { ctx, state ->
     // Use LLM to write the draft
-    val response = ctx.llm.writeSession {
-      appendPrompt {
-        user("Write an article based on this outline:\n${state.outline}")
+    val response = reportActionProgress(2, "Write draft", "Writing the article draft...") {
+      ctx.llm.writeSession {
+        appendPrompt {
+          user("Write an article based on this outline:\n${state.outline}")
+        }
+        requestLLM()
       }
-      requestLLM()
     }
     state.copy(
       hasDraft = true,
@@ -52,18 +56,18 @@ fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to review the draft
-    val response = ctx.llm.writeSession {
-      appendPrompt {
-        user("Review this article and suggest improvements:\n${state.draft}")
+    val response = reportActionProgress(3, "Review content", "Reviewing the draft...") {
+      ctx.llm.writeSession {
+        appendPrompt {
+          user("Review this article and suggest improvements:\n${state.draft}")
+        }
+        requestLLM()
       }
-      requestLLM()
     }
-    println(
-      "Review feedback: ${
-        response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
-      }"
+    state.copy(
+      hasReview = true,
+      review = response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
     )
-    state.copy(hasReview = true)
   }
 }
 
@@ -73,8 +77,22 @@ fun GOAPPlannerBuilder<String, String, ContentState>.publishAction() {
     precondition = { state -> state.hasReview && !state.isPublished },
     belief = { state -> state.copy(isPublished = true) },
     cost = { 1.0 }
-  ) { ctx, state ->
-    println("Publishing article...")
-    state.copy(isPublished = true)
+  ) { _, state ->
+    reportActionProgress(4, "Publish", "Publishing the article...") {
+      state.copy(isPublished = true)
+    }
+  }
+}
+
+private suspend fun <T> reportActionProgress(
+  step: Int,
+  action: String,
+  inProgress: String,
+  execute: suspend () -> T
+): T {
+  println("\n=== Step $step of 4: $action ===")
+  println(inProgress)
+  return execute().also {
+    println("Completed: $action")
   }
 }
