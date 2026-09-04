@@ -5,6 +5,8 @@ import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.planner.AIAgentPlannerStrategy
 import ai.koog.agents.core.planner.PlannerAIAgent
 import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.agents.core.tools.ToolRegistry
+import ai.koog.agents.core.tools.annotations.InternalAgentToolsApi
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
 import ai.koog.prompt.executor.clients.LLMClient
@@ -15,33 +17,42 @@ import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.ResponseMetaInfo
 import ai.koog.prompt.streaming.StreamFrame
+import ai.koog.serialization.JSONSerializer
+import ai.koog.serialization.JSONObject
 import ai.koog.utils.time.KoogClock
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.copilot.CopilotClient
 import com.github.copilot.SystemMessageMode
 import com.github.copilot.generated.AssistantMessageDeltaEvent
 import com.github.copilot.rpc.MessageOptions
 import com.github.copilot.rpc.PermissionHandler
 import com.github.copilot.rpc.SessionConfig
+import com.github.copilot.rpc.ToolDefinition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
 
 fun copilotGptAgent(
   plannerStrategy: AIAgentPlannerStrategy<String, String>, prompt: Prompt
 ): PlannerAIAgent<String, String> {
-  val client = copilotClient()
+  val agentConfig = copilotAgentConfig(prompt)
+  val client = copilotClient(webToolRegistry, agentConfig.serializer)
   val agent = AIAgent(
     promptExecutor = MultiLLMPromptExecutor(LLMProvider.OpenAI to client),
     strategy = plannerStrategy,
-    agentConfig = copilotAgentConfig(prompt)
+    agentConfig = agentConfig,
+    toolRegistry = webToolRegistry
   )
   return agent
 }
 
-private fun copilotClient(): LLMClient = CopilotSdkLLMClient()
+private fun copilotClient(toolRegistry: ToolRegistry, serializer: JSONSerializer): LLMClient =
+  CopilotSdkLLMClient(toolRegistry, serializer)
 
 private fun copilotAgentConfig(prompt: Prompt) = AIAgentConfig(
   prompt = prompt,
@@ -51,7 +62,10 @@ private fun copilotAgentConfig(prompt: Prompt) = AIAgentConfig(
   maxAgentIterations = 20
 )
 
-private class CopilotSdkLLMClient : LLMClient() {
+private class CopilotSdkLLMClient(
+  private val toolRegistry: ToolRegistry,
+  private val serializer: JSONSerializer
+) : LLMClient() {
   private val client = CopilotClient()
 
   override suspend fun execute(
@@ -59,10 +73,6 @@ private class CopilotSdkLLMClient : LLMClient() {
     model: LLModel,
     tools: List<ToolDescriptor>
   ): Message.Assistant = withContext(Dispatchers.IO) {
-    require(tools.isEmpty()) {
-      "CopilotSdkLLMClient does not support Koog tool calls."
-    }
-
     val systemMessage = prompt.messages
       .filterIsInstance<Message.System>()
       .joinToString("\n\n") { it.textContent() }
@@ -72,6 +82,7 @@ private class CopilotSdkLLMClient : LLMClient() {
       .setModel(model.id)
       .setOnPermissionRequest(PermissionHandler.APPROVE_ALL)
       .setAvailableTools(emptyList())
+      .setTools(tools.map(::toCopilotToolDefinition))
 
     if (systemMessage != null) {
       sessionConfig.setSystemMessage(
@@ -106,10 +117,6 @@ private class CopilotSdkLLMClient : LLMClient() {
     model: LLModel,
     tools: List<ToolDescriptor>
   ): Flow<StreamFrame> = callbackFlow {
-    require(tools.isEmpty()) {
-      "CopilotSdkLLMClient does not support Koog tool calls."
-    }
-
     withContext(Dispatchers.IO) {
       val systemMessage = prompt.messages
         .filterIsInstance<Message.System>()
@@ -120,6 +127,7 @@ private class CopilotSdkLLMClient : LLMClient() {
         .setModel(model.id)
         .setOnPermissionRequest(PermissionHandler.APPROVE_ALL)
         .setAvailableTools(emptyList())
+        .setTools(tools.map(::toCopilotToolDefinition))
         .setStreaming(true)
 
       if (systemMessage != null) {
@@ -160,6 +168,35 @@ private class CopilotSdkLLMClient : LLMClient() {
     awaitClose()
   }
 
+  @OptIn(InternalAgentToolsApi::class)
+  private fun toCopilotToolDefinition(descriptor: ToolDescriptor): ToolDefinition {
+    val tool = toolRegistry.getTool(descriptor.name)
+    return ToolDefinition.create(
+      descriptor.name,
+      descriptor.description,
+      mapOf(
+        "type" to "object",
+        "properties" to (descriptor.requiredParameters + descriptor.optionalParameters).associate { parameter ->
+          parameter.name to mapOf(
+            "type" to parameter.type.name.lowercase(),
+            "description" to parameter.description
+          )
+        },
+        "required" to descriptor.requiredParameters.map { it.name }
+      )
+    ) { invocation ->
+      CompletableFuture.supplyAsync {
+        runBlocking {
+          val arguments = serializer.decodeJSONElementFromString(
+            objectMapper.writeValueAsString(invocation.arguments)
+          ) as? JSONObject ?: error("Tool arguments must be a JSON object.")
+          val decodedArguments = tool.decodeArgs(arguments, serializer)
+          tool.encodeResultToStringUnsafe(tool.executeUnsafe(decodedArguments), serializer)
+        }
+      }
+    }
+  }
+
   override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult =
     throw UnsupportedOperationException("Copilot SDK does not provide Koog moderation support.")
 
@@ -176,3 +213,5 @@ private fun Prompt.toCopilotRequest(): String =
     .joinToString("\n\n") { message ->
       "${message.role.name.uppercase()}:\n${message.textContent()}"
     }
+
+private val objectMapper = ObjectMapper()
