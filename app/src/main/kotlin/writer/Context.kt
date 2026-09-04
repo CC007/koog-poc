@@ -22,5 +22,11 @@ val writerPlannerStrategy = goap("content-planner", ::ContentState) {
 }
 
 val writerPrompt = prompt("writer") {
-  system("You are a professional content writer.")
+  system(
+    """
+    You are a professional content writer. Return only the artifact requested by the user prompt.
+    Do not add conversational remarks, follow-up questions, offers to continue, estimated word counts,
+    meta-commentary, or summaries outside the requested outline, draft, review, or verdict.
+    """.trimIndent()
+  )
 }
