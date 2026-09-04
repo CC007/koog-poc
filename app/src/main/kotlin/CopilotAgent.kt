@@ -84,7 +84,8 @@ private class CopilotSdkLLMClient : LLMClient() {
     client.start().get()
     client.createSession(sessionConfig).get().use { session ->
       val response = session.sendAndWait(
-        MessageOptions().setPrompt(prompt.toCopilotRequest())
+        MessageOptions().setPrompt(prompt.toCopilotRequest()),
+        TimeUnit.MINUTES.toMillis(5)
       ).get(5, TimeUnit.MINUTES).data
 
       Message.Assistant(
@@ -138,7 +139,8 @@ private class CopilotSdkLLMClient : LLMClient() {
         }
         subscription.use {
           val response = session.sendAndWait(
-            MessageOptions().setPrompt(prompt.toCopilotRequest())
+            MessageOptions().setPrompt(prompt.toCopilotRequest()),
+            TimeUnit.MINUTES.toMillis(5)
           ).get(5, TimeUnit.MINUTES).data
 
           trySend(
