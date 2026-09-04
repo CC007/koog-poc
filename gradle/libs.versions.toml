@@ -10,6 +10,7 @@ kotlinxCoroutines = "1.11.0"
 koog = "1.1.1"
 koogAgentsAdditions = "1.1.1-beta"
 slf4j = "2.0.18"
+copilotSdk = "1.0.11"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -21,6 +22,7 @@ koog-prompt-executor-clients = { module = "ai.koog:prompt-executor-clients", ver
 koog-prompt-llm = { module = "ai.koog:prompt-llm", version.ref = "koog" }
 koogAgentsAdditions = { module = "ai.koog:koog-agents-additions", version.ref = "koogAgentsAdditions" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+copilot-sdk = { module = "com.github:copilot-sdk-java", version.ref = "copilotSdk" }
 
 # Libraries can be bundled together for easier import
 [bundles]

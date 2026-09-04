@@ -15,6 +15,7 @@ dependencies {
   implementation(libs.koog.prompt.executor.clients)
   implementation(libs.koog.prompt.llm)
   implementation(libs.slf4j.simple)
+  implementation(libs.copilot.sdk)
 }
 
 application {

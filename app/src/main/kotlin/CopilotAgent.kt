@@ -4,12 +4,24 @@ import ai.koog.agents.core.agent.AIAgent
 import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.planner.AIAgentPlannerStrategy
 import ai.koog.agents.core.planner.PlannerAIAgent
+import ai.koog.agents.core.tools.ToolDescriptor
 import ai.koog.prompt.Prompt
-import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
-import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
+import ai.koog.prompt.dsl.ModerationResult
+import ai.koog.prompt.executor.clients.LLMClient
 import ai.koog.prompt.executor.clients.openai.OpenAIModels
 import ai.koog.prompt.executor.llms.MultiLLMPromptExecutor
 import ai.koog.prompt.llm.LLMProvider
+import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.message.Message
+import ai.koog.prompt.message.ResponseMetaInfo
+import ai.koog.utils.time.KoogClock
+import com.github.copilot.CopilotClient
+import com.github.copilot.SystemMessageMode
+import com.github.copilot.rpc.MessageOptions
+import com.github.copilot.rpc.PermissionHandler
+import com.github.copilot.rpc.SessionConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 fun copilotGptAgent(
   plannerStrategy: AIAgentPlannerStrategy<String, String>, prompt: Prompt
@@ -23,27 +35,7 @@ fun copilotGptAgent(
   return agent
 }
 
-private fun copilotClient(
-): OpenAILLMClient {
-  val copilotToken = System.getenv("GITHUB_TOKEN")
-    ?: System.getenv("COPILOT_TOKEN")
-    ?: error("Set GITHUB_TOKEN (or COPILOT_TOKEN) to a token with models:read access.")
-
-  val githubModelsOrg = System.getenv("GITHUB_MODELS_ORG")?.takeIf { it.isNotBlank() }
-  val chatCompletionsPath = if (githubModelsOrg != null) {
-    "orgs/$githubModelsOrg/inference/chat/completions"
-  } else {
-    "inference/chat/completions"
-  }
-
-  return OpenAILLMClient(
-    apiKey = copilotToken,
-    settings = OpenAIClientSettings(
-      baseUrl = "https://models.github.ai",
-      chatCompletionsPath = chatCompletionsPath
-    )
-  )
-}
+private fun copilotClient(): LLMClient = CopilotSdkLLMClient()
 
 private fun copilotAgentConfig(prompt: Prompt) = AIAgentConfig(
   prompt = prompt,
@@ -52,3 +44,69 @@ private fun copilotAgentConfig(prompt: Prompt) = AIAgentConfig(
   ),
   maxAgentIterations = 20
 )
+
+private class CopilotSdkLLMClient : LLMClient() {
+  private val client = CopilotClient()
+
+  override suspend fun execute(
+    prompt: Prompt,
+    model: LLModel,
+    tools: List<ToolDescriptor>
+  ): Message.Assistant = withContext(Dispatchers.IO) {
+    require(tools.isEmpty()) {
+      "CopilotSdkLLMClient does not support Koog tool calls."
+    }
+
+    val systemMessage = prompt.messages
+      .filterIsInstance<Message.System>()
+      .joinToString("\n\n") { it.textContent() }
+      .takeIf { it.isNotBlank() }
+
+    val sessionConfig = SessionConfig()
+      .setModel(model.id)
+      .setOnPermissionRequest(PermissionHandler.APPROVE_ALL)
+      .setAvailableTools(emptyList())
+
+    if (systemMessage != null) {
+      sessionConfig.setSystemMessage(
+        com.github.copilot.rpc.SystemMessageConfig()
+          .setMode(SystemMessageMode.APPEND)
+          .setContent(systemMessage)
+      )
+    }
+
+    client.start().get()
+    client.createSession(sessionConfig).get().use { session ->
+      val response = session.sendAndWait(
+        MessageOptions().setPrompt(prompt.toCopilotRequest())
+      ).get().data
+
+      Message.Assistant(
+        content = requireNotNull(response.content()) { "Copilot returned an empty response." },
+        metaInfo = ResponseMetaInfo.create(
+          clock = KoogClock.System,
+          outputTokensCount = response.outputTokens()?.toInt(),
+          modelId = response.model() ?: model.id
+        ),
+        finishReason = "stop",
+        id = response.messageId()
+      )
+    }
+  }
+
+  override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult =
+    throw UnsupportedOperationException("Copilot SDK does not provide Koog moderation support.")
+
+  override fun llmProvider(): LLMProvider = LLMProvider.OpenAI
+
+  override fun close() {
+    client.close()
+  }
+}
+
+private fun Prompt.toCopilotRequest(): String =
+  messages
+    .filterNot { it is Message.System }
+    .joinToString("\n\n") { message ->
+      "${message.role.name.uppercase()}:\n${message.textContent()}"
+    }
