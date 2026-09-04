@@ -81,9 +81,9 @@ fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
       ctx.llm.writeSession {
         appendPrompt {
           user(
-            "Revise this article using the review feedback.\n\n" +
-              "Article:\n${state.draft}\n\n" +
-              "Review feedback:\n${state.review}"
+            "Create a revised draft of this article using the review feedback.\n\n" +
+              "Draft:\n${state.draft}\n\n" +
+              "Review feedback of that draft:\n${state.review}"
           )
         }
         requestLLM()
