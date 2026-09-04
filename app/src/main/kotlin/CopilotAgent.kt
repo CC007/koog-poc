@@ -22,6 +22,7 @@ import com.github.copilot.rpc.PermissionHandler
 import com.github.copilot.rpc.SessionConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 fun copilotGptAgent(
   plannerStrategy: AIAgentPlannerStrategy<String, String>, prompt: Prompt
@@ -79,7 +80,7 @@ private class CopilotSdkLLMClient : LLMClient() {
     client.createSession(sessionConfig).get().use { session ->
       val response = session.sendAndWait(
         MessageOptions().setPrompt(prompt.toCopilotRequest())
-      ).get().data
+      ).get(5, TimeUnit.MINUTES).data
 
       Message.Assistant(
         content = requireNotNull(response.content()) { "Copilot returned an empty response." },

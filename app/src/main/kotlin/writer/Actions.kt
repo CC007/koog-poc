@@ -111,7 +111,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.approveDraftAction() {
       for (attempt in 1..MAX_APPROVAL_ATTEMPTS) {
         lastResponse = ctx.llm.writeSession {
           appendPrompt {
-            user(approvalPrompt(state.draft, attempt))
+            user(approvalPrompt(state, attempt))
           }
           requestLLM()
         }.text()
@@ -152,15 +152,33 @@ private fun ContentPhase.approvalOutcome(): String =
   }
 
 
-private fun approvalPrompt(draft: String, attempt: Int): String =
+private fun approvalPrompt(state: ContentState, attempt: Int): String =
   buildString {
     if (attempt > 1) {
       append("Your previous response was not a valid approval verdict. ")
     }
     append(
-      "Decide whether this article is ready to publish. " +
-        "Reply with exactly APPROVED if it is publication-ready; otherwise reply with REVIEW_REQUIRED.\n\n" +
-        "Article:\n$draft"
+      """
+      Decide whether this article is ready to publish. Approve only when all of the following are true:
+      - It is clearly about the requested topic.
+      - It follows the provided outline.
+      - Any previous review feedback has been sufficiently addressed.
+      - It has no new material issues that require another review.
+
+      Reply with exactly APPROVED only if every condition is met. Otherwise reply with exactly REVIEW_REQUIRED.
+
+      Topic:
+      ${state.topic}
+
+      Outline:
+      ${state.outline}
+
+      Previous review feedback:
+      ${state.review.ifBlank { "No previous review feedback is available." }}
+
+      Article:
+      ${state.draft}
+      """.trimIndent()
     )
   }
 
