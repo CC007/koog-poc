@@ -14,14 +14,19 @@ import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.ResponseMetaInfo
+import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.utils.time.KoogClock
 import com.github.copilot.CopilotClient
 import com.github.copilot.SystemMessageMode
+import com.github.copilot.generated.AssistantMessageDeltaEvent
 import com.github.copilot.rpc.MessageOptions
 import com.github.copilot.rpc.PermissionHandler
 import com.github.copilot.rpc.SessionConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import java.util.concurrent.TimeUnit
 
 fun copilotGptAgent(
@@ -93,6 +98,64 @@ private class CopilotSdkLLMClient : LLMClient() {
         id = response.messageId()
       )
     }
+  }
+
+  override fun executeStreaming(
+    prompt: Prompt,
+    model: LLModel,
+    tools: List<ToolDescriptor>
+  ): Flow<StreamFrame> = callbackFlow {
+    require(tools.isEmpty()) {
+      "CopilotSdkLLMClient does not support Koog tool calls."
+    }
+
+    withContext(Dispatchers.IO) {
+      val systemMessage = prompt.messages
+        .filterIsInstance<Message.System>()
+        .joinToString("\n\n") { it.textContent() }
+        .takeIf { it.isNotBlank() }
+
+      val sessionConfig = SessionConfig()
+        .setModel(model.id)
+        .setOnPermissionRequest(PermissionHandler.APPROVE_ALL)
+        .setAvailableTools(emptyList())
+        .setStreaming(true)
+
+      if (systemMessage != null) {
+        sessionConfig.setSystemMessage(
+          com.github.copilot.rpc.SystemMessageConfig()
+            .setMode(SystemMessageMode.APPEND)
+            .setContent(systemMessage)
+        )
+      }
+
+      client.start().get()
+      client.createSession(sessionConfig).get().use { session ->
+        val subscription = session.on(AssistantMessageDeltaEvent::class.java) { event ->
+          event.data?.deltaContent()?.let { text ->
+            trySend(StreamFrame.TextDelta(text))
+          }
+        }
+        subscription.use {
+          val response = session.sendAndWait(
+            MessageOptions().setPrompt(prompt.toCopilotRequest())
+          ).get(5, TimeUnit.MINUTES).data
+
+          trySend(
+            StreamFrame.End(
+              finishReason = "stop",
+              metaInfo = ResponseMetaInfo.create(
+                clock = KoogClock.System,
+                outputTokensCount = response.outputTokens()?.toInt(),
+                modelId = response.model() ?: model.id
+              )
+            )
+          )
+        }
+      }
+    }
+    close()
+    awaitClose()
   }
 
   override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult =

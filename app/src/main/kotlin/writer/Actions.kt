@@ -2,6 +2,8 @@ package com.github.cc007.tools.app.writer
 
 import ai.koog.agents.planner.goap.GOAPPlannerBuilder
 import ai.koog.prompt.message.MessagePart
+import ai.koog.prompt.streaming.StreamFrame
+import kotlinx.coroutines.flow.Flow
 
 private const val MAX_APPROVAL_ATTEMPTS = 3
 private const val MAX_DRAFTS = 3
@@ -17,16 +19,14 @@ fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to create the outline
-    val response = reportActionProgress(state, "Create outline", "Generating a detailed outline...") {
+    val outline = reportActionProgress(state, "Create outline", "Generating a detailed outline...") {
       ctx.llm.writeSession {
         appendPrompt {
           user("Create a detailed outline for an article about: ${state.topic}")
         }
-        requestLLM()
+        requestLLMStreaming().collectTextToStdout("Outline")
       }
     }
-    val outline = response.text()
-    printWithLabel("Outline", outline)
     state.transitionTo(ContentPhase.DRAFT_PENDING).copy(outline = outline)
   }
 }
@@ -39,16 +39,14 @@ fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
     cost = { 2.0 }
   ) { ctx, state ->
     // Use LLM to write the draft
-    val response = reportActionProgress(state, "Write draft", "Writing the article draft...") {
+    val draft = reportActionProgress(state, "Write draft", "Writing the article draft...") {
       ctx.llm.writeSession {
         appendPrompt {
           user("Write an article based on this outline:\n${state.outline}")
         }
-        requestLLM()
+        requestLLMStreaming().collectTextToStdout("Draft")
       }
     }
-    val draft = response.text()
-    printWithLabel("Draft", draft)
     state.recordDraft(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
   }
 }
@@ -61,7 +59,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
     cost = { 1.0 }
   ) { ctx, state ->
     // Use LLM to review the draft
-    val response = reportActionProgress(state, "Review content", "Reviewing the draft...") {
+    val review = reportActionProgress(state, "Review content", "Reviewing the draft...") {
       ctx.llm.writeSession {
         appendPrompt {
           user(
@@ -83,11 +81,9 @@ fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
             """.trimIndent()
           )
         }
-        requestLLM()
+        requestLLMStreaming().collectTextToStdout("Review")
       }
     }
-    val review = response.text()
-    printWithLabel("Review", review)
     state.transitionTo(ContentPhase.REFINEMENT_PENDING).copy(review = review)
   }
 }
@@ -99,7 +95,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
     belief = { state -> state.recordDraft(ContentPhase.APPROVAL_PENDING) },
     cost = { 2.0 }
   ) { ctx, state ->
-    val response = reportActionProgress(state, "Refine draft", "Applying the review feedback...") {
+    val draft = reportActionProgress(state, "Refine draft", "Applying the review feedback...") {
       ctx.llm.writeSession {
         appendPrompt {
           user(
@@ -108,11 +104,9 @@ fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
               "Review feedback of that draft:\n${state.review}"
           )
         }
-        requestLLM()
+        requestLLMStreaming().collectTextToStdout("Refined draft")
       }
     }
-    val draft = response.text()
-    printWithLabel("Refined draft", draft)
     state.recordDraft(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
   }
 }
@@ -154,6 +148,19 @@ fun GOAPPlannerBuilder<String, String, ContentState>.approveDraftAction() {
 
 private fun ai.koog.prompt.message.Message.text(): String =
   parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }.trim()
+
+private suspend fun Flow<StreamFrame>.collectTextToStdout(label: String): String {
+  println("\n=== $label ===")
+  val text = StringBuilder()
+  collect { frame ->
+    if (frame is StreamFrame.TextDelta) {
+      print(frame.text)
+      text.append(frame.text)
+    }
+  }
+  println()
+  return text.toString().trim()
+}
 
 private fun String.toApprovalPhase(): ContentPhase? {
   val normalized = trim().uppercase()
