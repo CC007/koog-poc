@@ -186,12 +186,20 @@ private class CopilotSdkLLMClient(
       )
     ) { invocation ->
       CompletableFuture.supplyAsync {
+        val target = invocation.arguments["query"] ?: invocation.arguments["url"]
+        println(
+          "\n=== TOOL CALL: ${descriptor.name}" +
+            target?.let { " ($it)" }.orEmpty() +
+            " ==="
+        )
         runBlocking {
           val arguments = serializer.decodeJSONElementFromString(
             objectMapper.writeValueAsString(invocation.arguments)
           ) as? JSONObject ?: error("Tool arguments must be a JSON object.")
           val decodedArguments = tool.decodeArgs(arguments, serializer)
-          tool.encodeResultToStringUnsafe(tool.executeUnsafe(decodedArguments), serializer)
+          tool.encodeResultToStringUnsafe(tool.executeUnsafe(decodedArguments), serializer).also {
+            println("=== TOOL CALL COMPLETED: ${descriptor.name} ===")
+          }
         }
       }
     }
