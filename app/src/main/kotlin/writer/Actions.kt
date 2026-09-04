@@ -59,7 +59,24 @@ fun GOAPPlannerBuilder<String, String, ContentState>.reviewContentAction() {
     val response = reportActionProgress(state, "Review content", "Reviewing the draft...") {
       ctx.llm.writeSession {
         appendPrompt {
-          user("Review this article and suggest improvements:\n${state.draft}")
+          user(
+            """
+            Review this article and identify improvements. Check that it is about the requested topic,
+            follows the outline, resolves any previous review feedback, and has no new material issues.
+
+            Topic:
+            ${state.topic}
+
+            Outline:
+            ${state.outline}
+
+            Previous review feedback:
+            ${state.review.ifBlank { "No previous review feedback is available." }}
+
+            Article:
+            ${state.draft}
+            """.trimIndent()
+          )
         }
         requestLLM()
       }
