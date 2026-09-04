@@ -12,12 +12,16 @@ val writerPlannerStrategy = goap("content-planner", ::ContentState) {
   reviewContentAction()
   refineDraftAction()
   publishAction()
+  needsManualReviewAction()
 
   // Define the goal with a completion condition
   goal(
-    name = "Published article",
-    description = "Complete and publish the article",
-    condition = { state -> state.phase == ContentPhase.PUBLISHED }
+    name = "Content workflow completed",
+    description = "Publish the article or request manual review",
+    condition = { state ->
+      state.phase == ContentPhase.PUBLISHED ||
+        state.phase == ContentPhase.MANUAL_REVIEW_REQUIRED
+    }
   )
 }
 

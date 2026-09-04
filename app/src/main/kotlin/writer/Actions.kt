@@ -3,6 +3,11 @@ package com.github.cc007.tools.app.writer
 import ai.koog.agents.planner.goap.GOAPPlannerBuilder
 import ai.koog.prompt.message.MessagePart
 
+private const val MAX_APPROVAL_ATTEMPTS = 3
+private const val MAX_DRAFTS = 3
+private val REVIEW_REQUIRED_PATTERN = Regex("""\b(REVIEW[_\s-]*REQUIRED|NEEDS?\s+REVIEW|REQUIRES?\s+REVIEW|REJECT(?:ED)?)\b""")
+private val NOT_APPROVED_PATTERN = Regex("""\bNOT\s+APPROVED\b""")
+private val APPROVED_PATTERN = Regex("""\bAPPROVED\b""")
 
 fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
   action(
@@ -30,7 +35,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
   action(
     name = "Write draft",
     precondition = { state -> state.phase == ContentPhase.DRAFT_PENDING },
-    belief = { state -> state.transitionTo(ContentPhase.APPROVAL_PENDING) },
+    belief = { state -> state.recordDraft(ContentPhase.APPROVAL_PENDING) },
     cost = { 2.0 }
   ) { ctx, state ->
     // Use LLM to write the draft
@@ -44,7 +49,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.writeDraftAction() {
     }
     val draft = response.text()
     printWithLabel("Draft", draft)
-    state.transitionTo(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
+    state.recordDraft(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
   }
 }
 
@@ -91,7 +96,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
   action(
     name = "Refine draft",
     precondition = { state -> state.phase == ContentPhase.REFINEMENT_PENDING },
-    belief = { state -> state.transitionTo(ContentPhase.APPROVAL_PENDING) },
+    belief = { state -> state.recordDraft(ContentPhase.APPROVAL_PENDING) },
     cost = { 2.0 }
   ) { ctx, state ->
     val response = reportActionProgress(state, "Refine draft", "Applying the review feedback...") {
@@ -108,7 +113,7 @@ fun GOAPPlannerBuilder<String, String, ContentState>.refineDraftAction() {
     }
     val draft = response.text()
     printWithLabel("Refined draft", draft)
-    state.transitionTo(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
+    state.recordDraft(ContentPhase.APPROVAL_PENDING).copy(draft = draft)
   }
 }
 
@@ -141,8 +146,9 @@ fun GOAPPlannerBuilder<String, String, ContentState>.approveDraftAction() {
           "Last response: $lastResponse"
       )
     }
-    println("Approval outcome: ${phase.approvalOutcome()}")
-    state.transitionTo(phase)
+    val nextPhase = state.nextApprovalPhase(phase)
+    println("Approval outcome: ${nextPhase.approvalOutcome()}")
+    state.transitionTo(nextPhase)
   }
 }
 
@@ -161,10 +167,23 @@ private fun String.toApprovalPhase(): ContentPhase? {
   }
 }
 
+private fun ContentState.nextApprovalPhase(approvalPhase: ContentPhase): ContentPhase =
+  when (approvalPhase) {
+    ContentPhase.APPROVED -> ContentPhase.APPROVED
+    ContentPhase.REVIEW_PENDING ->
+      if (draftCount >= MAX_DRAFTS) {
+        ContentPhase.MANUAL_REVIEW_PENDING
+      } else {
+        ContentPhase.REVIEW_PENDING
+      }
+    else -> error("Unexpected approval phase: $approvalPhase")
+  }
+
 private fun ContentPhase.approvalOutcome(): String =
   when (this) {
     ContentPhase.APPROVED -> "APPROVED"
     ContentPhase.REVIEW_PENDING -> "REVIEW_REQUIRED"
+    ContentPhase.MANUAL_REVIEW_PENDING -> "MANUAL_REVIEW_REQUIRED"
     else -> error("Unexpected approval phase: $this")
   }
 
@@ -199,11 +218,6 @@ private fun approvalPrompt(state: ContentState, attempt: Int): String =
     )
   }
 
-private const val MAX_APPROVAL_ATTEMPTS = 3
-private val REVIEW_REQUIRED_PATTERN = Regex("""\b(REVIEW[_\s-]*REQUIRED|NEEDS?\s+REVIEW|REQUIRES?\s+REVIEW|REJECT(?:ED)?)\b""")
-private val NOT_APPROVED_PATTERN = Regex("""\bNOT\s+APPROVED\b""")
-private val APPROVED_PATTERN = Regex("""\bAPPROVED\b""")
-
 fun GOAPPlannerBuilder<String, String, ContentState>.publishAction() {
   action(
     name = "Publish",
@@ -213,6 +227,24 @@ fun GOAPPlannerBuilder<String, String, ContentState>.publishAction() {
   ) { _, state ->
     reportActionProgress(state, "Publish", "Publishing the article...") {
       state.transitionTo(ContentPhase.PUBLISHED)
+    }
+  }
+}
+
+fun GOAPPlannerBuilder<String, String, ContentState>.needsManualReviewAction() {
+  action(
+    name = "Needs manual review",
+    precondition = { state -> state.phase == ContentPhase.MANUAL_REVIEW_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.MANUAL_REVIEW_REQUIRED) },
+    cost = { 1.0 }
+  ) { _, state ->
+    reportActionProgress(
+      state,
+      "Needs manual review",
+      "The draft was not approved after $MAX_DRAFTS versions."
+    ) {
+      printWithLabel("Latest draft requiring manual review", state.draft)
+      state.transitionTo(ContentPhase.MANUAL_REVIEW_REQUIRED)
     }
   }
 }

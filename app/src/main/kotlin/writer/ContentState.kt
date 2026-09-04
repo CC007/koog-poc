@@ -8,8 +8,10 @@ enum class ContentPhase {
   APPROVAL_PENDING,
   REVIEW_PENDING,
   REFINEMENT_PENDING,
+  MANUAL_REVIEW_PENDING,
   APPROVED,
-  PUBLISHED
+  PUBLISHED,
+  MANUAL_REVIEW_REQUIRED
 }
 
 data class ContentState(
@@ -18,6 +20,7 @@ data class ContentState(
   val outline: String = "",
   val draft: String = "",
   val review: String = "",
+  val draftCount: Int = 0,
   val completedSteps: Int = 0
 ) : GoapAgentState<String, String>() {
   override val agentInput = topic
@@ -25,4 +28,7 @@ data class ContentState(
 
   fun transitionTo(phase: ContentPhase): ContentState =
     copy(phase = phase, completedSteps = completedSteps + 1)
+
+  fun recordDraft(phase: ContentPhase): ContentState =
+    transitionTo(phase).copy(draftCount = draftCount + 1)
 }
