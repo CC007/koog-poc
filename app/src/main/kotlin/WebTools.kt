@@ -126,7 +126,7 @@ private fun stripHtml(value: String): String =
 private fun decodeHtml(value: String): String =
   value.replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'")
 
-private const val USER_AGENT = "GrAILL/1.0"
+private const val USER_AGENT = "koog-poc/1.0"
 private const val MAX_SEARCH_RESULTS = 10
 private val SEARCH_RESULT_PATTERN = Regex(
   """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]*class="result__snippet"[^>]*>(.*?)</a>""",

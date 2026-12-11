@@ -23,4 +23,4 @@ plugins {
 include(":app")
 include(":utils")
 
-rootProject.name = "GrAILL"
+rootProject.name = "koog-poc"
