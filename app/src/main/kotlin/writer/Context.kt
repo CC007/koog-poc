@@ -6,6 +6,7 @@ import ai.koog.prompt.dsl.prompt
 // Create GOAP planner with LLM-powered actions
 val writerPlannerStrategy = goap("content-planner", ::ContentState) {
   // Define actions with preconditions and beliefs
+  researchTopicAction()
   createOutlineAction()
   writeDraftAction()
   approveDraftAction()

@@ -11,6 +11,34 @@ private val REVIEW_REQUIRED_PATTERN = Regex("""\b(REVIEW[_\s-]*REQUIRED|NEEDS?\s
 private val NOT_APPROVED_PATTERN = Regex("""\bNOT\s+APPROVED\b""")
 private val APPROVED_PATTERN = Regex("""\bAPPROVED\b""")
 
+fun GOAPPlannerBuilder<String, String, ContentState>.researchTopicAction() {
+  action(
+    name = "Research topic",
+    precondition = { state -> state.phase == ContentPhase.RESEARCH_PENDING },
+    belief = { state -> state.transitionTo(ContentPhase.OUTLINE_PENDING) },
+    cost = { 2.0 }
+  ) { ctx, state ->
+    val research = reportActionProgress(state, "Research topic", "Researching the topic...") {
+      ctx.llm.writeSession {
+        appendPrompt {
+          user(
+            """
+            Research this article topic using the available web tools. Search for authoritative, current sources
+            and fetch relevant pages when needed. Return concise factual research notes with source URLs that can
+            be used to create an accurate article.
+
+            Topic:
+            ${state.topic}
+            """.trimIndent()
+          )
+        }
+        requestLLMStreaming().collectTextToStdout("Research")
+      }
+    }
+    state.transitionTo(ContentPhase.OUTLINE_PENDING).copy(research = research)
+  }
+}
+
 fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
   action(
     name = "Create outline",
@@ -22,7 +50,14 @@ fun GOAPPlannerBuilder<String, String, ContentState>.createOutlineAction() {
     val outline = reportActionProgress(state, "Create outline", "Generating a detailed outline...") {
       ctx.llm.writeSession {
         appendPrompt {
-          user("Create a detailed outline for an article about: ${state.topic}")
+          user(
+            """
+            Create a detailed outline for an article about: ${state.topic}
+
+            Research notes:
+            ${state.research}
+            """.trimIndent()
+          )
         }
         requestLLMStreaming().collectTextToStdout("Outline")
       }

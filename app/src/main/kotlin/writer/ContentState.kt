@@ -3,6 +3,7 @@ package com.github.cc007.tools.app.writer
 import ai.koog.agents.planner.goap.GoapAgentState
 
 enum class ContentPhase {
+  RESEARCH_PENDING,
   OUTLINE_PENDING,
   DRAFT_PENDING,
   APPROVAL_PENDING,
@@ -16,7 +17,8 @@ enum class ContentPhase {
 
 data class ContentState(
   val topic: String,
-  val phase: ContentPhase = ContentPhase.OUTLINE_PENDING,
+  val phase: ContentPhase = ContentPhase.RESEARCH_PENDING,
+  val research: String = "",
   val outline: String = "",
   val draft: String = "",
   val review: String = "",
